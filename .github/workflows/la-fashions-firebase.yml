@@ -1,0 +1,79 @@
+name: La Fashions - deploy to Firebase
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, claude/focused-clarke-000ic8]
+    paths: ["la-fashions/**", ".github/workflows/la-fashions-firebase.yml"]
+
+concurrency:
+  group: la-fashions-firebase
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: la-fashions
+    env:
+      KEY_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-key.json
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the service account key
+        run: |
+          if [ -z "$KEY_JSON" ]; then
+            echo "::error::The FIREBASE_SERVICE_ACCOUNT secret is not set on this repository."
+            exit 1
+          fi
+          printf '%s' "$KEY_JSON" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          echo "PROJECT=$(jq -r .project_id "$GOOGLE_APPLICATION_CREDENTIALS")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: npm install -g firebase-tools@14
+
+      - name: Make sure the web app exists and write its config
+        run: |
+          APP_ID=$(firebase apps:list WEB --project "$PROJECT" --json | jq -r '.result[0].appId // empty')
+          if [ -z "$APP_ID" ]; then
+            firebase apps:create WEB "La Fashions" --project "$PROJECT"
+            APP_ID=$(firebase apps:list WEB --project "$PROJECT" --json | jq -r '.result[0].appId')
+          fi
+          firebase apps:sdkconfig WEB "$APP_ID" --project "$PROJECT" --json > "$RUNNER_TEMP/sdk.json"
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).result;
+            const c = r.sdkConfig || r;
+            if (!c.apiKey) throw new Error("No web config returned");
+            require("fs").writeFileSync("public/firebase-config.js", "export const firebaseConfig = " + JSON.stringify(c, null, 2) + ";\n");
+            console.log("Config written for", c.projectId);
+          ' "$RUNNER_TEMP/sdk.json"
+
+      - name: Make sure the Firestore database exists (Mumbai)
+        run: |
+          if ! firebase firestore:databases:list --project "$PROJECT" --json | jq -e '.result | length > 0' > /dev/null; then
+            firebase firestore:databases:create "(default)" --location asia-south1 --project "$PROJECT"
+          fi
+
+      - name: Turn on email and password sign-in
+        continue-on-error: true
+        run: |
+          gcloud auth activate-service-account --key-file "$GOOGLE_APPLICATION_CREDENTIALS" --quiet
+          TOKEN=$(gcloud auth print-access-token)
+          curl -sS -X POST -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $PROJECT" -H "Content-Type: application/json" \
+            "https://identitytoolkit.googleapis.com/v2/projects/$PROJECT/identityPlatform:initializeAuth" -d '{}' -o /dev/null -w "initializeAuth: %{http_code}\n"
+          curl -sS --fail-with-body -X PATCH -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $PROJECT" -H "Content-Type: application/json" \
+            "https://identitytoolkit.googleapis.com/admin/v2/projects/$PROJECT/config?updateMask=signIn.email.enabled,signIn.email.passwordRequired" \
+            -d '{"signIn":{"email":{"enabled":true,"passwordRequired":true}}}' -o /dev/null -w "enable email sign-in: %{http_code}\n"
+
+      - name: Deploy the app and the security rules
+        run: firebase deploy --only hosting,firestore:rules --project "$PROJECT" --non-interactive
+
+      - name: Where it is
+        run: echo "### Live at https://$PROJECT.web.app" >> "$GITHUB_STEP_SUMMARY"
