@@ -14,18 +14,19 @@ service cloud.firestore {
     }
     function member() { return isOwner() || isStaff(); }
 
-    // The first person to sign in claims the shop. It can never be changed from the app.
+    // Says which login is the owner. Set by the administrator; the app cannot change it.
     match /meta/owner {
       allow read: if signedIn();
-      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
-      allow update, delete: if false;
+      allow write: if false;
     }
-    // Staff register themselves as "not approved"; only the owner can approve or remove them.
+    // Logins are created by the shop's administrator, not from the app. A person may only
+    // clear the "choose a new password" flag on their own record.
     match /users/{uid} {
       allow read: if isOwner() || (signedIn() && request.auth.uid == uid);
-      allow create: if signedIn() && request.auth.uid == uid
-        && (isOwner() || (request.resource.data.approved == false && request.resource.data.role == 'staff'));
-      allow update, delete: if isOwner();
+      allow create, delete: if isOwner();
+      allow update: if isOwner()
+        || (signedIn() && request.auth.uid == uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChange']));
     }
     match /settings/{id} {
       allow read: if member();

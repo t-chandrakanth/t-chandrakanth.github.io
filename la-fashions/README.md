@@ -23,8 +23,10 @@ it runs in demo mode and keeps data only in the browser it is opened in.
 
 ## Who sees what
 
-The first person to sign in becomes the owner. Staff create their own login and wait
-for the owner to approve them in More > Settings and staff.
+People sign in with a name and a password, not an email. Logins are created by the
+administrator in the Firebase project (owner: Victor; staff: User 1, User 2, User 3) and
+start with the same password, which the app makes each person change at first sign-in.
+The owner can switch a staff login off in More > Settings and staff.
 
 | | Owner | Staff |
 |---|---|---|
@@ -37,29 +39,13 @@ Purchases and suppliers are blocked for staff by `firestore.rules`. Buying price
 profit are hidden from staff on screen only: they are stored on the same records staff
 need for billing, so the rules cannot hide them.
 
-## Connect it to Firebase
+## Publishing
 
-1. Firebase console > project > **Add app** > Web. Copy the `firebaseConfig` object
-   into `public/firebase-config.js` in place of `null`.
-2. **Authentication** > Sign-in method: enable **Email/Password** and **Google**.
-3. **Firestore Database** > Create database > location `asia-south1 (Mumbai)` >
-   production mode.
-4. Deploy from this folder on a computer with Node.js:
-
-   ```bash
-   npm install -g firebase-tools
-   ```
-   ```bash
-   firebase login
-   ```
-   ```bash
-   firebase deploy --project <your-project-id>
-   ```
-
-   This publishes the app and the security rules. The app is then at
-   `https://<your-project-id>.web.app`.
-5. Open that address and sign in first, before sharing it with staff, so that you
-   become the owner.
+`.github/workflows/la-fashions-firebase.yml` publishes the app when the
+`FIREBASE_SERVICE_ACCOUNT` repository secret holds a service account key for the
+project. It writes `public/firebase-config.js` at deploy time, so the copy in the
+repository stays `null`. In the Firebase console, Authentication must have the
+Email/Password provider enabled and Firestore must exist (`asia-south1`).
 
 ## Try it without Firebase
 

@@ -439,8 +439,9 @@ PAGES.more = {
   page() {
     const b = (id, title, sub) => `<div class="item" data-nav="${id}"><div class="main"><b>${title}</b><small>${sub}</small></div><div class="side">›</div></div>`;
     $('#main').innerHTML = (isOwner() ? b('purchases', 'Purchases (stock in)', 'Record what you bought, from whom, and what is still due') + b('suppliers', 'Suppliers', 'Place, phone and WhatsApp group names') + b('export', 'Export to Google Sheets', 'Download each list as a file you can open in Sheets') + b('settings', 'Settings and staff', 'Categories, sizes, customer levels, staff access') : '<div class="note">Purchases, suppliers and settings are for the owner.</div>')
-      + (S.store.mode === 'firebase' ? `<div class="item" data-act="signout"><div class="main"><b>Sign out</b><small>${e(S.user.email)}</small></div></div>` : '');
+      + (S.store.mode === 'firebase' ? `<div class="item" data-act="password"><div class="main"><b>Change password</b><small>Signed in as ${e(S.user.name)}</small></div><div class="side">›</div></div><div class="item" data-act="signout"><div class="main"><b>Sign out</b></div></div>` : '');
   },
+  password() { passwordScreen(false); },
   signout() { S.store.auth.signOut(); },
 };
 
@@ -586,9 +587,9 @@ PAGES.settings = {
         <div class="actions"><span class="grow"></span><button class="btn primary" type="submit">Save settings</button></div>
       </form>
       ${S.store.mode === 'firebase' ? `<section><h3>Staff access</h3>
-        <p class="hint">Staff open the app and create their own login. They appear here, and can use the app only after you approve them. Staff can bill and add customers; they do not see buying prices, profit, purchases or suppliers.</p>
-        ${staff.length ? staff.map((u) => `<div class="row"><div><b>${e(u.name || u.email)}</b><small>${e(u.email)}</small></div>
-          <span>${u.approved ? `<span class="badge ok">Approved</span> <button class="mini" data-act="staff" data-arg="${u.id}:0">Remove access</button>` : `<button class="btn primary" data-act="staff" data-arg="${u.id}:1">Approve</button>`}</span></div>`).join('') : empty('No staff have signed up yet.')}</section>` : ''}`;
+        <p class="hint">Staff sign in with their name and password. Staff can bill and add customers; they do not see buying prices, profit, purchases or suppliers. Switch a login off here if someone leaves.</p>
+        ${staff.length ? staff.map((u) => `<div class="row"><div><b>${e(u.name)}</b></div>
+          <span>${u.approved ? `<span class="badge ok">On</span> <button class="mini" data-act="staff" data-arg="${u.id}:0">Switch off</button>` : `<button class="btn primary" data-act="staff" data-arg="${u.id}:1">Switch on</button>`}</span></div>`).join('') : empty('No staff logins yet.')}</section>` : ''}`;
     $('#settings').onsubmit = (ev) => {
       ev.preventDefault();
       const v = Object.fromEntries(new FormData(ev.target).entries());
@@ -598,7 +599,7 @@ PAGES.settings = {
       save([{ type: 'set', col: 'settings', id: 'main', data }], 'Settings saved');
     };
   },
-  staff(arg) { const [id, on] = arg.split(':'); save([{ type: 'update', col: 'users', id, data: { approved: on === '1' } }], on === '1' ? 'Approved' : 'Access removed'); },
+  staff(arg) { const [id, on] = arg.split(':'); save([{ type: 'update', col: 'users', id, data: { approved: on === '1' } }], on === '1' ? 'Login switched on' : 'Login switched off'); },
 };
 
 const OPEN = {
@@ -629,23 +630,56 @@ document.addEventListener('change', (ev) => { if (ev.target.id === 'filter') { S
 $('#dlg').addEventListener('click', (ev) => { if (ev.target.id === 'dlg') closeDialog(); });
 
 // ---------- sign-in and start ----------
+const authError = (x) => {
+  const c = String(x.code || x.message || x);
+  if (/invalid-credential|wrong-password|user-not-found|invalid-email/.test(c)) return 'Wrong name or password.';
+  if (/too-many-requests/.test(c)) return 'Too many tries. Wait a few minutes and try again.';
+  if (/network/.test(c)) return 'No internet connection.';
+  return c.replace('auth/', '').replace(/-/g, ' ');
+};
 function loginScreen(msg) {
   $('#app').innerHTML = `<div class="login"><div class="brand big">La <span>'</span> Fashions</div><p class="hint">Stock, sales and customers</p>
     <form id="login" class="form flat">
-      <label class="f" id="nameRow" hidden><span>Your name</span><input name="name" autocomplete="name"></label>
-      <label class="f"><span>Email</span><input name="email" type="email" required autocomplete="username"></label>
-      <label class="f"><span>Password</span><input name="password" type="password" required minlength="6" autocomplete="current-password"></label>
-      <button class="btn primary big" type="submit" id="go">Sign in</button>
-      <button class="btn big" type="button" id="google">Continue with Google</button>
-      <p class="hint"><a href="#" id="toggle">New here? Create a login</a> · <a href="#" id="forgot">Forgot password</a></p>
+      <label class="f"><span>Name</span><input name="name" required autocomplete="username" autocapitalize="words" placeholder="Victor or User 1"></label>
+      <label class="f"><span>Password</span><input name="password" type="password" required autocomplete="current-password"></label>
+      <button class="btn primary big" type="submit">Sign in</button>
+      <p class="hint">Forgot your password? Ask the owner.</p>
       <p class="neg" id="err">${e(msg || '')}</p>
     </form></div>`;
-  let signup = false;
-  const A = S.store.auth, err = (x) => ($('#err').textContent = String(x.code || x.message || x).replace('auth/', '').replace(/-/g, ' '));
-  $('#toggle').onclick = (ev) => { ev.preventDefault(); signup = !signup; $('#nameRow').hidden = !signup; $('#go').textContent = signup ? 'Create login' : 'Sign in'; ev.target.textContent = signup ? 'Already have a login? Sign in' : 'New here? Create a login'; };
-  $('#google').onclick = () => A.google().catch(err);
-  $('#forgot').onclick = (ev) => { ev.preventDefault(); const em = $('[name=email]').value; if (!em) return err('Type your email first'); A.reset(em).then(() => err('Password reset email sent'), err); };
-  $('#login').onsubmit = (ev) => { ev.preventDefault(); const v = Object.fromEntries(new FormData(ev.target).entries()); (signup ? A.signUp(v.email, v.password, v.name) : A.signIn(v.email, v.password)).catch(err); };
+  $('#login').onsubmit = (ev) => {
+    ev.preventDefault();
+    const v = Object.fromEntries(new FormData(ev.target).entries());
+    $('#err').textContent = '';
+    S.store.auth.signIn(v.name, v.password).catch((x) => ($('#err').textContent = authError(x)));
+  };
+}
+// Shown on first sign-in (the starting password is the same for everyone) and from More.
+function passwordScreen(first) {
+  const html = `<form id="pw" class="form ${first ? 'flat' : ''}">
+      ${first ? '' : '<h2>Change password</h2>'}
+      <label class="f"><span>Current password</span><input name="old" type="password" required autocomplete="current-password"></label>
+      <label class="f" style="margin-top:10px"><span>New password (4 or more characters)</span><input name="new1" type="password" required minlength="4" autocomplete="new-password"></label>
+      <label class="f" style="margin-top:10px"><span>New password again</span><input name="new2" type="password" required minlength="4" autocomplete="new-password"></label>
+      <p class="neg" id="err"></p>
+      <div class="actions"><span class="grow"></span>${first ? '<button type="button" class="btn" id="out">Sign out</button>' : '<button type="button" class="btn" data-cancel>Cancel</button>'}<button class="btn primary" type="submit">Save password</button></div>
+    </form>`;
+  if (first) $('#app').innerHTML = `<div class="login"><div class="brand big">La <span>'</span> Fashions</div><p>Hello ${e(S.user.name)}. Choose your own password before you start.</p>${html}</div>`;
+  else openDialog(html);
+  const form = $('#pw');
+  if (first) $('#out').onclick = () => S.store.auth.signOut(); else $('[data-cancel]', form).onclick = closeDialog;
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const v = Object.fromEntries(new FormData(form).entries()), err = (m) => ($('#err').textContent = m);
+    if (v.new1.length < 4) return err('Use at least 4 characters.');
+    if (v.new1 !== v.new2) return err('The two new passwords do not match.');
+    if (v.new1 === v.old || v.new1 === '1234') return err('Choose a password different from the starting one.');
+    try {
+      await S.store.auth.changePassword(v.old, v.new1);
+      save([{ type: 'update', col: 'users', id: S.user.uid, data: { mustChange: false } }]);
+      toast('Password changed');
+      if (first) { shell(); listen(); } else closeDialog();
+    } catch (x) { err(/invalid-credential|wrong-password/.test(String(x.code)) ? 'The current password is wrong.' : authError(x)); }
+  };
 }
 
 function listen() {
@@ -666,11 +700,12 @@ async function start() {
     try {
       const me = await S.store.claim(user);
       if (!me.approved) {
-        $('#app').innerHTML = `<div class="login"><div class="brand big">La <span>'</span> Fashions</div><p>Hello ${e(user.name)}. Your login is waiting for the owner to approve it.</p><p class="hint">Ask the owner to open More, Settings and staff, and tap Approve. Then reopen this page.</p><button class="btn" id="out">Sign out</button></div>`;
+        $('#app').innerHTML = `<div class="login"><div class="brand big">La <span>'</span> Fashions</div><p>Hello ${e(user.name)}. Your login cannot open the shop right now.</p><p class="hint">This login is switched off. Ask the owner to switch it on in More, Settings and staff.</p><button class="btn" id="out">Sign out</button></div>`;
         $('#out').onclick = () => S.store.auth.signOut();
         return;
       }
       S.role = me.role;
+      if (me.mustChange) return passwordScreen(true);
     } catch (err) { return loginScreen('Could not load your access: ' + (err.code || err.message)); }
     shell(); listen();
   });

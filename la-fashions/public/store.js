@@ -65,37 +65,31 @@ async function firebaseStore(config) {
     db = F.getFirestore(app);
   }
   const ref = (col, id) => F.doc(db, col, id);
+  const PW = 'lf:';
+  const loginEmail = (name) => name.toLowerCase().replace(/[^a-z0-9]/g, '') + '@' + config.authDomain;
   return {
     mode: 'firebase',
     auth: {
       onChange(cb) {
         A.onAuthStateChanged(auth, (u) => cb(u ? { uid: u.uid, email: u.email || '', name: u.displayName || (u.email || '').split('@')[0] } : null));
       },
-      signIn: (email, pw) => A.signInWithEmailAndPassword(auth, email, pw),
-      signUp: async (email, pw, name) => {
-        const c = await A.createUserWithEmailAndPassword(auth, email, pw);
-        if (name) await A.updateProfile(c.user, { displayName: name });
+      // People sign in with a name. Firebase needs an email and a 6+ character password,
+      // so the name becomes an address nobody can receive mail at and the password gets a prefix.
+      signIn: (name, pw) => A.signInWithEmailAndPassword(auth, loginEmail(name), PW + pw),
+      async changePassword(oldPw, newPw) {
+        const u = auth.currentUser;
+        await A.reauthenticateWithCredential(u, A.EmailAuthProvider.credential(u.email, PW + oldPw));
+        await A.updatePassword(u, PW + newPw);
       },
-      google: () => A.signInWithPopup(auth, new A.GoogleAuthProvider()),
-      reset: (email) => A.sendPasswordResetEmail(auth, email),
       signOut: () => A.signOut(auth),
     },
-    // Works out who this person is. The first person ever to sign in becomes the owner.
+    // Works out who this person is: the owner, a staff login that is switched on, or neither.
     async claim(user) {
-      const ownerRef = ref('meta', 'owner');
-      let owner = await F.getDoc(ownerRef);
-      if (!owner.exists()) {
-        try { await F.setDoc(ownerRef, { uid: user.uid, email: user.email, at: new Date().toISOString() }); } catch { /* someone else claimed first */ }
-        owner = await F.getDoc(ownerRef);
-      }
+      const owner = await F.getDoc(ref('meta', 'owner'));
       const isOwner = owner.exists() && owner.data().uid === user.uid;
-      const meRef = ref('users', user.uid);
-      let me = await F.getDoc(meRef);
-      if (!me.exists()) {
-        await F.setDoc(meRef, { name: user.name, email: user.email, role: isOwner ? 'owner' : 'staff', approved: isOwner, at: new Date().toISOString() });
-        me = await F.getDoc(meRef);
-      }
-      return isOwner ? { role: 'owner', approved: true } : { role: 'staff', approved: me.data().approved === true };
+      const me = await F.getDoc(ref('users', user.uid));
+      const d = me.exists() ? me.data() : {};
+      return { role: isOwner ? 'owner' : 'staff', approved: isOwner || d.approved === true, mustChange: d.mustChange === true };
     },
     subscribe(col, cb, onError) {
       return F.onSnapshot(F.collection(db, col), (snap) => cb(snap.docs.map((d) => ({ ...d.data(), id: d.id }))), onError || (() => {}));
