@@ -26,6 +26,8 @@ const DEFAULTS = {
   reorderLevel: 3,
 };
 const TIERS = ['Regular', 'Premium', 'Special'];
+// Names offered on the sign-in screen. Each one needs a matching login in the Firebase project.
+const LOGINS = ['Victor', 'User 1', 'User 2', 'User 3'];
 
 const S = {
   store: null, user: null, role: null, page: 'home', unsubs: [],
@@ -632,7 +634,7 @@ $('#dlg').addEventListener('click', (ev) => { if (ev.target.id === 'dlg') closeD
 // ---------- sign-in and start ----------
 const authError = (x) => {
   const c = String(x.code || x.message || x);
-  if (/invalid-credential|wrong-password|user-not-found|invalid-email/.test(c)) return 'Wrong name or password.';
+  if (/invalid-credential|wrong-password|user-not-found|invalid-email/.test(c)) return 'Wrong password.';
   if (/too-many-requests/.test(c)) return 'Too many tries. Wait a few minutes and try again.';
   if (/network/.test(c)) return 'No internet connection.';
   return c.replace('auth/', '').replace(/-/g, ' ');
@@ -640,7 +642,7 @@ const authError = (x) => {
 function loginScreen(msg) {
   $('#app').innerHTML = `<div class="login"><div class="brand big">La <span>'</span> Fashions</div><p class="hint">Stock, sales and customers</p>
     <form id="login" class="form flat">
-      <label class="f"><span>Name</span><input name="name" required autocomplete="username" autocapitalize="words" placeholder="Victor or User 1"></label>
+      <label class="f"><span>Name</span><select name="name" required><option value="">Choose your name</option>${LOGINS.map((n) => `<option>${e(n)}</option>`).join('')}</select></label>
       <label class="f"><span>Password</span><input name="password" type="password" required autocomplete="current-password"></label>
       <button class="btn primary big" type="submit">Sign in</button>
       <p class="hint">Forgot your password? Ask the owner.</p>
